@@ -81,11 +81,27 @@ export const store = reactive({
    *  之所以放 store：让 PixiStage 也能监听并画上选中描边。 */
   multiSelectedRegionIds: [] as string[],
 
+  /** 参考背景图 */
+  bgImage: {
+    url: null as string | null,
+    opacity: 0.35,
+    offsetX: 0,
+    offsetY: 0,
+    scale: 1,
+    visible: true,
+  },
+
   /** 显示网格 */
   showGrid: true,
 
   /** 显示坐标标记 */
   showCornerLabels: true,
+
+  /** 显示视觉轴（屏幕水平/竖直参考线） */
+  showVisualAxes: true,
+
+  /** 显示格子轴（格坐标系 X/Y 参考线） */
+  showGridAxes: true,
 });
 
 /* ============================================================
@@ -256,6 +272,70 @@ export function updateBuilding(uid: string, patch: Partial<BuildingInstance>) {
   if (!b) return;
   pushHistoryIfNotCoalescing('update building');
   Object.assign(b, patch);
+}
+
+/** 建筑：格轴 X 水平翻转 */
+export function flipBuildingHoriz(uid: string) {
+  const b = getBuilding(uid);
+  if (!b) return;
+  pushHistory('flip building horizontal');
+  b.x = Math.max(0, store.map.width - b.x - b.width);
+}
+
+/** 建筑：格轴 Y 垂直翻转 */
+export function flipBuildingVert(uid: string) {
+  const b = getBuilding(uid);
+  if (!b) return;
+  pushHistory('flip building vertical');
+  b.y = Math.max(0, store.map.height - b.y - b.height);
+}
+
+/** 建筑：对角翻转（x↔y，width↔height） */
+export function flipBuildingDiag(uid: string) {
+  const b = getBuilding(uid);
+  if (!b) return;
+  pushHistory('flip building diagonal');
+  const nx = b.y;
+  const ny = b.x;
+  const nw = b.height;
+  const nh = b.width;
+  // clamp 到地图内
+  b.x = Math.max(0, Math.min(store.map.width - nw, nx));
+  b.y = Math.max(0, Math.min(store.map.height - nh, ny));
+  b.width = nw;
+  b.height = nh;
+}
+
+/** 建筑：视觉竖直翻转（屏幕上下镜像，宽高互换） */
+export function flipBuildingVisualVert(uid: string) {
+  const b = getBuilding(uid);
+  if (!b) return;
+  pushHistory('flip building visual vertical');
+  const cx = (store.map.width + store.map.height) / 2;
+  let nx = Math.round(cx - b.y - b.height);
+  let ny = Math.round(cx - b.x - b.width);
+  const nw = b.height;
+  const nh = b.width;
+  // clamp
+  b.x = Math.max(0, Math.min(store.map.width - nw, nx));
+  b.y = Math.max(0, Math.min(store.map.height - nh, ny));
+  b.width = nw;
+  b.height = nh;
+}
+
+/** 建筑：复制 */
+export function copyBuilding(uid: string): BuildingInstance | null {
+  const b = getBuilding(uid);
+  if (!b) return null;
+  pushHistory('copy building');
+  const clone: BuildingInstance = {
+    ...deepClone(b),
+    uid: 'b_' + uuid().slice(0, 8),
+    name: (b.name || '建筑') + ' 副本',
+  };
+  store.buildings.push(clone);
+  store.selection = { type: 'building', id: clone.uid };
+  return clone;
 }
 
 export function deleteBuilding(uid: string) {
@@ -561,6 +641,165 @@ export function updateRegion(id: string, patch: Partial<Region>) {
   Object.assign(r, patch);
 }
 
+/**
+ * 移动区域：对 rect/polygon/tiles 统一偏移 dx,dy 格
+ * - rect: 偏移 minX/minY/maxX/maxY，clamp 到地图边界
+ * - polygon: 偏移所有顶点，clamp 各顶点
+ * - tiles: 偏移所有格子，移出地图的格子丢弃
+ */
+export function moveRegion(id: string, dx: number, dy: number) {
+  const r = getRegion(id);
+  if (!r) return;
+  if (dx === 0 && dy === 0) return;
+  pushHistoryIfNotCoalescing('move region');
+  const map = store.map;
+
+  if (r.kind === 'rect') {
+    const w = r.maxX - r.minX;
+    const h = r.maxY - r.minY;
+    const nx = Math.max(0, Math.min(map.width - w, r.minX + dx));
+    const ny = Math.max(0, Math.min(map.height - h, r.minY + dy));
+    Object.assign(r, { minX: nx, minY: ny, maxX: nx + w, maxY: ny + h });
+  } else if (r.kind === 'polygon') {
+    for (const p of r.points) {
+      p.x = Math.max(0, Math.min(map.width, p.x + dx));
+      p.y = Math.max(0, Math.min(map.height, p.y + dy));
+    }
+  } else {
+    // tiles
+    const filtered = r.tiles
+      .map((t) => ({ x: t.x + dx, y: t.y + dy }))
+      .filter((t) => t.x >= 0 && t.y >= 0 && t.x < map.width && t.y < map.height);
+    if (filtered.length > 0) {
+      r.tiles = filtered;
+    }
+  }
+}
+
+/**
+ * 复制区域：深克隆原区域到当前图层，名称追加「 副本」
+ */
+export function copyRegion(id: string, targetLayerId?: string): Region | null {
+  const r = getRegion(id);
+  if (!r) return null;
+  pushHistory('copy region');
+  const clone = deepClone(r) as Region;
+  clone.regionId = 'r_' + uuid().slice(0, 8);
+  clone.name = (clone.name || '区域') + ' 副本';
+  clone.layerId = targetLayerId ?? store.activeLayerId ?? clone.layerId;
+  store.regions.push(clone);
+  store.selection = { type: 'region', id: clone.regionId };
+  return clone;
+}
+
+/**
+ * 水平翻转：以地图 X 中轴为镜像线
+ * - rect: 左右互换 minX/maxX
+ * - polygon: 每个顶点 x = map.width - x
+ * - tiles: 每个格子 x = map.width - 1 - x
+ */
+export function flipRegionHoriz(id: string) {
+  const r = getRegion(id);
+  if (!r) return;
+  pushHistory('flip region horizontal');
+  const map = store.map;
+  if (r.kind === 'rect') {
+    const nx1 = map.width - r.maxX;
+    const nx2 = map.width - r.minX;
+    Object.assign(r, { minX: nx1, maxX: nx2 });
+  } else if (r.kind === 'polygon') {
+    for (const p of r.points) p.x = map.width - p.x;
+  } else {
+    for (const t of r.tiles) t.x = map.width - 1 - t.x;
+  }
+}
+
+/**
+ * 垂直翻转：以地图 Y 中轴为镜像线
+ */
+export function flipRegionVert(id: string) {
+  const r = getRegion(id);
+  if (!r) return;
+  pushHistory('flip region vertical');
+  const map = store.map;
+  if (r.kind === 'rect') {
+    const ny1 = map.height - r.maxY;
+    const ny2 = map.height - r.minY;
+    Object.assign(r, { minY: ny1, maxY: ny2 });
+  } else if (r.kind === 'polygon') {
+    for (const p of r.points) p.y = map.height - p.y;
+  } else {
+    for (const t of r.tiles) t.y = map.height - 1 - t.y;
+  }
+}
+
+/**
+ * 对角翻转（= 视觉水平翻转）：关于 y=x 对角线镜像，交换 x↔y
+ * 在等距视图中表现为屏幕左右镜像
+ */
+export function flipRegionDiag(id: string) {
+  const r = getRegion(id);
+  if (!r) return;
+  pushHistory('flip region diagonal');
+  if (r.kind === 'rect') {
+    const x1 = r.minY, x2 = r.maxY;
+    const y1 = r.minX, y2 = r.maxX;
+    Object.assign(r, { minX: x1, maxX: x2, minY: y1, maxY: y2 });
+  } else if (r.kind === 'polygon') {
+    for (const p of r.points) {
+      const tmp = p.x; p.x = p.y; p.y = tmp;
+    }
+  } else {
+    for (const t of r.tiles) {
+      const tmp = t.x; t.x = t.y; t.y = tmp;
+    }
+  }
+}
+
+/**
+ * 视觉竖直翻转：以屏幕 Y 中轴镜像（等距视图中的上下翻转）
+ * - rect: 顶点 (x,y) → (W+H)/2 - y, (W+H)/2 - x
+ * - polygon: 同上
+ * - tiles: 格中心变换后 clamp
+ */
+export function flipRegionVisualVert(id: string) {
+  const r = getRegion(id);
+  if (!r) return;
+  pushHistory('flip region visual vertical');
+  const map = store.map;
+  const cx = (map.width + map.height) / 2;
+
+  if (r.kind === 'rect') {
+    let nx1 = cx - r.maxY, ny1 = cx - r.maxX;
+    let nx2 = cx - r.minY, ny2 = cx - r.minX;
+    const mnx = Math.max(0, Math.round(Math.min(nx1, nx2)));
+    const mxx = Math.min(map.width, Math.round(Math.max(nx1, nx2)));
+    const mny = Math.max(0, Math.round(Math.min(ny1, ny2)));
+    const mxy = Math.min(map.height, Math.round(Math.max(ny1, ny2)));
+    if (mxx > mnx && mxy > mny) {
+      Object.assign(r, { minX: mnx, maxX: mxx, minY: mny, maxY: mxy });
+    }
+  } else if (r.kind === 'polygon') {
+    for (const p of r.points) {
+      const nx = Math.round(cx - p.y);
+      const ny = Math.round(cx - p.x);
+      p.x = Math.max(0, Math.min(map.width, nx));
+      p.y = Math.max(0, Math.min(map.height, ny));
+    }
+  } else {
+    const tc = (map.width - 1 + map.height - 1) / 2;
+    const filtered = r.tiles
+      .map((t) => ({
+        x: Math.round(tc - t.y),
+        y: Math.round(tc - t.x),
+      }))
+      .filter((t) => t.x >= 0 && t.y >= 0 && t.x < map.width && t.y < map.height);
+    if (filtered.length > 0) {
+      r.tiles = filtered;
+    }
+  }
+}
+
 export function deleteRegion(id: string) {
   const i = store.regions.findIndex((r) => r.regionId === id);
   if (i < 0) return;
@@ -604,6 +843,27 @@ export function deleteMarker(id: string) {
   pushHistory('delete marker');
   store.markers.splice(i, 1);
   if (store.selection.id === id) clearSelection();
+}
+
+/**
+ * 将点标记原地转换为 tiles 区域（1x1），删除原标记
+ */
+export function convertMarkerToRegion(id: string): RegionTiles | null {
+  const m = getMarker(id);
+  if (!m) return null;
+  pushHistory('convert marker to region');
+  const r: RegionTiles = {
+    regionId: 'r_' + uuid().slice(0, 8),
+    layerId: m.layerId,
+    name: m.name,
+    kind: 'tiles',
+    tiles: [{ x: m.x, y: m.y }],
+    color: m.color,
+  };
+  store.regions.push(r);
+  deleteMarker(id);
+  store.selection = { type: 'region', id: r.regionId };
+  return r;
 }
 
 /* --------- 工程 加载/导出 --------- */

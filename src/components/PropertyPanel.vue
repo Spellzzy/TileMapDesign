@@ -59,6 +59,16 @@
         <label>资源路径</label>
         <input v-model="building.res" placeholder="可选" />
       </div>
+      <div class="row">
+        <label>变换</label>
+        <div class="transform-row">
+          <button class="btn small" title="复制建筑" @click="onCopyBuilding">📋 复制</button>
+          <button class="btn small" title="视觉水平翻转（对角 x↔y，宽高互换）" @click="onFlipBuildingDiag">↔ 视觉水平</button>
+          <button class="btn small" title="视觉竖直翻转（屏幕上下镜像，宽高互换）" @click="onFlipBuildingVisualVert">↕ 视觉竖直</button>
+          <button class="btn small" title="格轴水平翻转（格 X 轴）" @click="onFlipBuildingHoriz">⌥ 格轴X</button>
+          <button class="btn small" title="格轴垂直翻转（格 Y 轴）" @click="onFlipBuildingVert">⌥ 格轴Y</button>
+        </div>
+      </div>
       <button class="btn danger" @click="onDel">删除</button>
     </template>
 
@@ -87,6 +97,28 @@
       </div>
       <div class="row" v-if="region.kind === 'tiles'">
         <label>覆盖格子 {{ region.tiles?.length }} 个</label>
+      </div>
+      <div class="row">
+        <label>偏移</label>
+        <div class="nudge-row">
+          <button class="btn nudge" title="上移 1 格" @click="nudgeRegion(0, -1)">↑</button>
+          <button class="btn nudge" title="左移 1 格" @click="nudgeRegion(-1, 0)">←</button>
+          <button class="btn nudge" title="下移 1 格" @click="nudgeRegion(0, 1)">↓</button>
+          <button class="btn nudge" title="右移 1 格" @click="nudgeRegion(1, 0)">→</button>
+        </div>
+      </div>
+      <div class="row">
+        <label>变换</label>
+        <div class="transform-row">
+          <select v-model="copyTargetLayerId" class="layer-sel" title="复制目标图层">
+            <option v-for="l in store.layers" :key="l.layerId" :value="l.layerId">{{ l.name }}</option>
+          </select>
+          <button class="btn small" title="复制到所选图层" @click="onCopyRegion">📋 复制</button>
+          <button class="btn small" title="视觉水平翻转（屏幕左右镜像 = x↔y）" @click="onFlipDiag">↔ 视觉水平</button>
+          <button class="btn small" title="视觉竖直翻转（屏幕上下镜像）" @click="onFlipVisualVert">↕ 视觉竖直</button>
+          <button class="btn small" title="格轴水平翻转（格 X 轴镜像）" @click="onFlipHoriz">⌥ 格轴X</button>
+          <button class="btn small" title="格轴垂直翻转（格 Y 轴镜像）" @click="onFlipVert">⌥ 格轴Y</button>
+        </div>
       </div>
       <button class="btn danger" @click="onDel">删除</button>
     </template>
@@ -121,19 +153,32 @@
         <label>tag（导出附带）</label>
         <input v-model="marker.tag" />
       </div>
+      <button class="btn" title="将此标记转为 tiles 区域（转换后可多选合并）" @click="onConvertMarker">🔄 转为区域</button>
       <button class="btn danger" @click="onDel">删除</button>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import {
   store,
   getSelected,
   deleteBuilding,
   deleteRegion,
   deleteMarker,
+  flipBuildingHoriz,
+  flipBuildingVert,
+  flipBuildingDiag,
+  flipBuildingVisualVert,
+  copyBuilding,
+  moveRegion,
+  copyRegion,
+  convertMarkerToRegion,
+  flipRegionHoriz,
+  flipRegionVert,
+  flipRegionDiag,
+  flipRegionVisualVert,
   clearSelection,
   setTool,
 } from '@/store';
@@ -159,6 +204,90 @@ const layerColor = computed(() => {
 function onRegionColor(e: Event) {
   const v = (e.target as HTMLInputElement).value;
   (region.value as any).color = v;
+}
+
+function onFlipBuildingHoriz() {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'building') return;
+  flipBuildingHoriz(id);
+}
+
+function onFlipBuildingVert() {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'building') return;
+  flipBuildingVert(id);
+}
+
+function onFlipBuildingDiag() {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'building') return;
+  flipBuildingDiag(id);
+}
+
+function onFlipBuildingVisualVert() {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'building') return;
+  flipBuildingVisualVert(id);
+}
+
+function onCopyBuilding() {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'building') return;
+  copyBuilding(id);
+}
+
+/** 复制目标图层：默认跟随区域所属图层，切换后保持用户选择 */
+const copyTargetLayerId = ref(store.activeLayerId);
+watch(
+  () => [store.selection.type, store.selection.id],
+  () => {
+    if (store.selection.type === 'region') {
+      const r = store.regions.find((x) => x.regionId === store.selection.id);
+      copyTargetLayerId.value = r?.layerId ?? store.activeLayerId;
+    }
+  },
+);
+
+function nudgeRegion(dx: number, dy: number) {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'region') return;
+  moveRegion(id, dx, dy);
+}
+
+function onCopyRegion() {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'region') return;
+  copyRegion(id, copyTargetLayerId.value);
+}
+
+function onFlipHoriz() {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'region') return;
+  flipRegionHoriz(id);
+}
+
+function onFlipVert() {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'region') return;
+  flipRegionVert(id);
+}
+
+function onFlipDiag() {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'region') return;
+  flipRegionDiag(id);
+}
+
+function onFlipVisualVert() {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'region') return;
+  flipRegionVisualVert(id);
+}
+
+function onConvertMarker() {
+  const id = store.selection.id;
+  if (!id || store.selection.type !== 'marker') return;
+  convertMarkerToRegion(id);
 }
 
 function onDel() {
@@ -190,6 +319,15 @@ function onKey(e: KeyboardEvent) {
   // 工具切换：输入框内不响应
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+  // 选中区域时：方向键微调 1 格
+  if (store.selection.type === 'region' && store.selection.id) {
+    if (e.code === 'ArrowUp')    { e.preventDefault(); moveRegion(store.selection.id, 0, -1); return; }
+    if (e.code === 'ArrowDown')  { e.preventDefault(); moveRegion(store.selection.id, 0, 1); return; }
+    if (e.code === 'ArrowLeft')  { e.preventDefault(); moveRegion(store.selection.id, -1, 0); return; }
+    if (e.code === 'ArrowRight') { e.preventDefault(); moveRegion(store.selection.id, 1, 0); return; }
+  }
+
   if (e.code === 'KeyS') setTool('select');
   else if (e.code === 'KeyB') setTool('placeBuilding');
   else if (e.code === 'KeyR') setTool('regionRect');
@@ -277,5 +415,47 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 }
 .btn.danger:hover {
   background: #9a3a3a;
+}
+.nudge-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.btn.nudge {
+  padding: 4px 0;
+  font-size: 14px;
+  min-width: 0;
+  margin-top: 0;
+  cursor: pointer;
+  background: #333;
+  border: 1px solid #555;
+  border-radius: 3px;
+  color: #ccc;
+  text-align: center;
+}
+.btn.nudge:hover {
+  background: #2d6cdf;
+  color: #fff;
+}
+.transform-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.transform-row .layer-sel {
+  flex: 0 0 100%;
+  padding: 3px 4px;
+  font-size: 11px;
+  background: #2a2a2a;
+  border: 1px solid #444;
+  border-radius: 3px;
+  color: #ccc;
+}
+.transform-row .btn.small {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 2px;
+  font-size: 11px;
+  margin-top: 0;
 }
 </style>

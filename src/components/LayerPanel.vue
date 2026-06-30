@@ -213,13 +213,29 @@ function isMulti(id: string) {
 }
 
 // 把多选集合同步到 store，让 PixiStage 能监听并在画布上画选中描边
+let _syncGuard = false;
 watch(
   multiRegionIds,
   (set) => {
+    if (_syncGuard) return;
+    _syncGuard = true;
     if (set.size >= 2) setMultiSelectedRegions(Array.from(set));
     else clearMultiSelectedRegions();
+    _syncGuard = false;
   },
   { immediate: true },
+);
+
+// 反向同步：画布 Ctrl+点击 → store.multiSelectedRegionIds 变化 → 更新 multiregionIds
+watch(
+  () => store.multiSelectedRegionIds.slice(),
+  (ids) => {
+    if (_syncGuard) return;
+    const set = new Set(ids);
+    if (JSON.stringify([...set].sort()) !== JSON.stringify([...multiRegionIds.value].sort())) {
+      multiRegionIds.value = set;
+    }
+  },
 );
 
 /** 跨图层多选警告（短时闪烁提示用） */

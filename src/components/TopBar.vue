@@ -14,6 +14,24 @@
     <div class="group">
       <label><input type="checkbox" v-model="store.showGrid" /> 网格</label>
       <label><input type="checkbox" v-model="store.showCornerLabels" /> 四角标</label>
+      <label><input type="checkbox" v-model="store.showVisualAxes" /> 视觉轴</label>
+      <label><input type="checkbox" v-model="store.showGridAxes" /> 格子轴</label>
+      <label class="bg-label">
+        <input type="checkbox" v-model="store.bgImage.visible" :disabled="!store.bgImage.url" /> 参考图
+      </label>
+      <button class="btn tiny" @click="triggerBgInput" title="导入参考背景图">📂</button>
+      <button v-if="store.bgImage.url" class="btn tiny" @click="removeBg" title="移除参考图">✕</button>
+      <input ref="bgInput" type="file" accept="image/*" style="display:none" @change="onBgFile" />
+      <template v-if="store.bgImage.url && store.bgImage.visible">
+        <input
+          type="range"
+          min="5" max="100"
+          :value="Math.round(store.bgImage.opacity * 100)"
+          class="bg-opacity"
+          title="参考图透明度"
+          @input="onBgOpacity"
+        />
+      </template>
     </div>
     <div class="spacer"></div>
     <div class="save-status" :title="saveTip">
@@ -172,6 +190,33 @@ function onExportTmx() {
   downloadText('map.tmx', txt, 'application/xml');
 }
 
+/* ---------- 参考背景图 ---------- */
+const bgInput = ref<HTMLInputElement | null>(null);
+function triggerBgInput() {
+  bgInput.value?.click();
+}
+function onBgFile(e: Event) {
+  const file = (e.target as HTMLInputElement)?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    store.bgImage.url = reader.result as string;
+    store.bgImage.visible = true;
+    store.bgImage.opacity = 0.35;
+    store.bgImage.offsetX = 0;
+    store.bgImage.offsetY = 0;
+    store.bgImage.scale = 1;
+  };
+  reader.readAsDataURL(file);
+}
+function removeBg() {
+  store.bgImage.url = null;
+  store.bgImage.visible = false;
+}
+function onBgOpacity(e: Event) {
+  store.bgImage.opacity = Number((e.target as HTMLInputElement).value) / 100;
+}
+
 function onNewProject() {
   if (!confirm('新建工程会清空当前地图、建筑、图层、区域和标记，且会清除本地自动保存。\n\n确定继续？')) {
     return;
@@ -285,5 +330,13 @@ input[type='number'] {
 @keyframes pulse {
   from { opacity: 0.4; }
   to { opacity: 1; }
+}
+.btn.tiny {
+  padding: 1px 5px;
+  font-size: 12px;
+  min-width: auto;
+}
+.bg-opacity {
+  width: 60px;
 }
 </style>

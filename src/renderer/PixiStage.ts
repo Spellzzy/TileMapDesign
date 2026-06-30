@@ -2,6 +2,8 @@ import {
   Application,
   Container,
   Graphics,
+  Sprite,
+  Texture,
   Text,
   TextStyle,
   FederatedPointerEvent,
@@ -21,7 +23,10 @@ import {
   selectRegion,
   selectMarker,
   clearSelection,
+  setMultiSelectedRegions,
+  clearMultiSelectedRegions,
   updateBuilding,
+  moveRegion,
   getPreset,
   deleteBuilding,
   deleteRegion,
@@ -57,6 +62,7 @@ export class PixiStage {
   gridLayer = new Graphics();
   cornerLabelLayer = new Container();
   regionLayer = new Container();
+  axesLayer = new Graphics();
   buildingLayer = new Container();
   markerLayer = new Container();
   hoverLayer = new Graphics();
@@ -64,6 +70,10 @@ export class PixiStage {
   selectionLayer = new Graphics();
   /** 屏幕级遮罩层（不受 viewport 影响，用于框选预览） */
   screenOverlay = new Graphics();
+  /** 参考背景图 Sprite（位于 viewport 内，地图层之下） */
+  bgImageContainer = new Container();
+  private bgSprite: Sprite | null = null;
+  private bgTexture: Texture | null = null;
 
   /** 状态 */
   private scale = 1;
@@ -94,6 +104,10 @@ export class PixiStage {
   private dragBuildingUid: string | null = null;
   private dragBuildingOffset: GridPos = { x: 0, y: 0 };
 
+  /** 拖动区域 */
+  private dragRegionId: string | null = null;
+  private dragRegionLastTile: GridPos = { x: 0, y: 0 };
+
   /** UI 回调 */
   onHoverChange?: (t: GridPos | null) => void;
 
@@ -110,8 +124,10 @@ export class PixiStage {
     this.viewport = new Container();
     this.app.stage.addChild(this.viewport);
 
+    this.viewport.addChild(this.bgImageContainer);
     this.viewport.addChild(this.gridLayer);
     this.viewport.addChild(this.regionLayer);
+    this.viewport.addChild(this.axesLayer);
     this.viewport.addChild(this.buildingLayer);
     this.viewport.addChild(this.markerLayer);
     this.viewport.addChild(this.cornerLabelLayer);
@@ -136,11 +152,14 @@ export class PixiStage {
         store.map.tileWidth,
         store.map.tileHeight,
         store.showGrid,
+        store.showVisualAxes,
+        store.showGridAxes,
         store.showCornerLabels,
       ],
       () => {
         this.drawGrid();
         this.drawCornerLabels();
+        this.drawAxes();
         this.drawRegions();
         this.drawBuildings();
         this.drawMarkers();
@@ -235,9 +254,22 @@ export class PixiStage {
       },
     );
 
+    // 参考背景图变化
+    watchEffect(() => {
+      const bg = store.bgImage;
+      void bg.url;
+      void bg.opacity;
+      void bg.visible;
+      void bg.offsetX;
+      void bg.offsetY;
+      void bg.scale;
+      this.drawBgImage();
+    });
+
     // 初始绘制
     this.drawGrid();
     this.drawCornerLabels();
+    this.drawAxes();
     this.drawBuildings();
     this.drawRegions();
     this.drawMarkers();
@@ -402,7 +434,48 @@ export class PixiStage {
               beginCoalesce('move building');
             }
           } else if (hit.type === 'region') {
-            selectRegion(hit.id);
+            const native = (e.nativeEvent as PointerEvent | undefined);
+            const multi = (native?.ctrlKey || native?.metaKey || native?.shiftKey) ?? false;
+            if (multi) {
+              // Ctrl/Shift+点击：加入/移出多选集合
+              const ids = [...store.multiSelectedRegionIds];
+              // 首次进入多选：把当前已单选区域种进集合
+              if (ids.length === 0 && store.selection.type === 'region' && store.selection.id && store.selection.id !== hit.id) {
+                ids.push(store.selection.id);
+              }
+              // 跨图层检查
+              if (ids.length > 0) {
+                const any = store.regions.find((r) => r.regionId === ids[0]);
+                const target = store.regions.find((r) => r.regionId === hit.id);
+                if (any && target && target.layerId !== any.layerId) {
+                  // 跨图层，忽略
+                } else {
+                  const idx = ids.indexOf(hit.id);
+                  if (idx >= 0) ids.splice(idx, 1);
+                  else ids.push(hit.id);
+                }
+              } else {
+                ids.push(hit.id);
+              }
+              // 退化处理
+              if (ids.length === 0) {
+                clearMultiSelectedRegions();
+                clearSelection();
+              } else if (ids.length === 1) {
+                clearMultiSelectedRegions();
+                selectRegion(ids[0]);
+              } else {
+                clearSelection();
+                setMultiSelectedRegions(ids);
+              }
+            } else {
+              // 普通点击：单选
+              clearMultiSelectedRegions();
+              selectRegion(hit.id);
+              this.dragRegionId = hit.id;
+              this.dragRegionLastTile = tile;
+              beginCoalesce('move region');
+            }
           } else if (hit.type === 'marker') {
             selectMarker(hit.id);
           }
@@ -541,6 +614,16 @@ export class PixiStage {
       return;
     }
 
+    if (this.dragRegionId) {
+      const dx = tile.x - this.dragRegionLastTile.x;
+      const dy = tile.y - this.dragRegionLastTile.y;
+      if (dx !== 0 || dy !== 0) {
+        moveRegion(this.dragRegionId, dx, dy);
+        this.dragRegionLastTile = tile;
+      }
+      return;
+    }
+
     if (store.tool === 'regionRect' && this.rectDragStart) {
       this.rectDragEnd = vert;
       this.drawToolPreview();
@@ -575,6 +658,10 @@ export class PixiStage {
     if (this.dragBuildingUid) {
       endCoalesce();
       this.dragBuildingUid = null;
+    }
+    if (this.dragRegionId) {
+      endCoalesce();
+      this.dragRegionId = null;
     }
 
     if (store.tool === 'regionRect' && this.rectDragStart && this.rectDragEnd) {
@@ -918,6 +1005,133 @@ export class PixiStage {
     // 中心
     const center = vertexToWorld({ x: halfW, y: halfH }, map);
     mk(`中心 (${fmt(halfW)}, ${fmt(halfH)})`, center.x, center.y, 0.5, 0.5, centerStyle);
+  }
+
+  /* ============================================================
+   * 绘制：参考轴线（视觉轴 / 格子轴）
+   * ========================================================== */
+
+  drawAxes() {
+    const g = this.axesLayer;
+    g.clear();
+    const map = store.map;
+
+    // --- 视觉轴（蓝色虚线）---
+    if (store.showVisualAxes) {
+      const center = vertexToWorld({ x: map.width / 2, y: map.height / 2 }, map);
+      const bounds = mapBounds(map);
+
+      // 水平线（屏幕X方向）：通过地图中心，从地图左边界到右边界
+      g.lineStyle({ width: 1.5, color: 0x4da6ff, alpha: 0.8 });
+      g.moveTo(bounds.minX, center.y);
+      g.lineTo(bounds.maxX, center.y);
+
+      // 竖直线（屏幕Y方向）：通过地图中心，从地图上边界到下边界
+      g.lineStyle({ width: 1.5, color: 0x4da6ff, alpha: 0.8 });
+      g.moveTo(center.x, bounds.minY);
+      g.lineTo(center.x, bounds.maxY);
+
+      // 视觉轴标签
+      const labelStyle = new TextStyle({
+        fill: '#4da6ff',
+        fontSize: 12,
+        fontWeight: 'bold',
+        stroke: '#000000',
+        strokeThickness: 2,
+      });
+      const hLabel = new Text('视Y', labelStyle);
+      hLabel.anchor.set(0, 0.5);
+      hLabel.position.set(center.x + 6, bounds.minY + 10);
+      this.axesLayer.addChild(hLabel);
+      const vLabel = new Text('视X', labelStyle);
+      vLabel.anchor.set(0.5, 0);
+      vLabel.position.set(bounds.minX + 20, center.y + 4);
+      this.axesLayer.addChild(vLabel);
+    }
+
+    // --- 格子轴（橙色虚线）---
+    if (store.showGridAxes) {
+      const origin = vertexToWorld({ x: 0, y: 0 }, map);
+      const xEnd = vertexToWorld({ x: map.width, y: 0 }, map);
+      const yEnd = vertexToWorld({ x: 0, y: map.height }, map);
+
+      // X轴（格坐标 x 方向，y=0）：从原点(0,0)到(W,0)
+      g.lineStyle({ width: 1.5, color: 0xff9a3c, alpha: 0.8 });
+      g.moveTo(origin.x, origin.y);
+      g.lineTo(xEnd.x, xEnd.y);
+
+      // Y轴（格坐标 y 方向，x=0）：从原点(0,0)到(0,H)
+      g.lineStyle({ width: 1.5, color: 0xff9a3c, alpha: 0.8 });
+      g.moveTo(origin.x, origin.y);
+      g.lineTo(yEnd.x, yEnd.y);
+
+      // 格子轴标签
+      const labelStyle = new TextStyle({
+        fill: '#ff9a3c',
+        fontSize: 12,
+        fontWeight: 'bold',
+        stroke: '#000000',
+        strokeThickness: 2,
+      });
+      const xLabel = new Text('格X', labelStyle);
+      xLabel.anchor.set(0, 1);
+      xLabel.position.set(xEnd.x + 8, xEnd.y - 4);
+      this.axesLayer.addChild(xLabel);
+      const yLabel = new Text('格Y', labelStyle);
+      yLabel.anchor.set(1, 0);
+      yLabel.position.set(yEnd.x - 8, yEnd.y + 4);
+      this.axesLayer.addChild(yLabel);
+    }
+  }
+
+  /* ============================================================
+   * 绘制：参考背景图
+   * ========================================================== */
+
+  drawBgImage() {
+    const bg = store.bgImage;
+    this.bgImageContainer.removeChildren();
+    if (this.bgSprite) {
+      this.bgSprite.destroy();
+      this.bgSprite = null;
+    }
+    if (this.bgTexture) {
+      this.bgTexture.destroy(true);
+      this.bgTexture = null;
+    }
+    if (!bg.url || !bg.visible) return;
+
+    // 从 dataURL 创建纹理
+    const img = new Image();
+    img.onload = () => {
+      this.bgTexture = Texture.from(img);
+      this.bgSprite = new Sprite(this.bgTexture);
+      this.bgSprite.alpha = bg.opacity;
+
+      // 定位：相对 map 地图中心的偏移 + 图片自身缩放
+      const mapW = store.map.width;
+      const mapH = store.map.height;
+      const centerWorld = vertexToWorld({ x: mapW / 2, y: mapH / 2 }, store.map);
+
+      // 计算图片需要缩放到地图等大（以宽为准）
+      const mapBoundsW = mapW * store.map.tileWidth / 2 + mapH * store.map.tileWidth / 2;
+      const mapBoundsH = mapW * store.map.tileHeight / 2 + mapH * store.map.tileHeight / 2;
+      const fitScale = Math.min(mapBoundsW / img.width, mapBoundsH / img.height) * bg.scale;
+      this.bgSprite.scale.set(fitScale);
+
+      // 图片中心对齐地图中心 + 偏移
+      this.bgSprite.anchor.set(0.5);
+      this.bgSprite.position.set(
+        centerWorld.x + bg.offsetX,
+        centerWorld.y + bg.offsetY,
+      );
+
+      this.bgImageContainer.addChild(this.bgSprite);
+    };
+    img.onerror = () => {
+      console.warn('[PixiStage] bgImage load failed');
+    };
+    img.src = bg.url;
   }
 
   /* ============================================================
