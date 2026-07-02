@@ -1,7 +1,7 @@
 <template>
   <div class="panel">
     <!-- ===== 建筑列表（独立分组） ===== -->
-    <div class="group">
+    <div class="group buildings-group">
       <div class="group-head" @click="buildingsOpen = !buildingsOpen">
         <span class="caret">{{ buildingsOpen ? '▼' : '▶' }}</span>
         <button
@@ -14,7 +14,7 @@
         <span class="group-title">建筑</span>
         <span class="count">{{ store.buildings.length }}</span>
       </div>
-      <div v-show="buildingsOpen" class="group-body">
+      <div v-show="buildingsOpen" class="group-body scroll">
         <div v-if="!store.buildings.length" class="empty">（暂无建筑）</div>
         <div
           v-for="b in store.buildings"
@@ -534,6 +534,16 @@ onBeforeUnmount(() => {
 .group.flex-1 {
   flex: 1;
   min-height: 0;
+}
+/* 建筑分组：固定占比，避免建筑过多时把图层挤掉 */
+.group.buildings-group {
+  flex: 0 0 auto;
+  max-height: 40%;
+}
+.group.buildings-group .group-body.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 .group-head {
   display: flex;

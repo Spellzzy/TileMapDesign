@@ -41,17 +41,57 @@
     <div class="group">
       <button class="btn" :disabled="!undoAvailable" @click="onUndo" title="撤销 (Ctrl+Z)">↶ 撤销</button>
       <button class="btn" :disabled="!redoAvailable" @click="onRedo" title="重做 (Ctrl+Y)">↷ 重做</button>
+      <button class="btn" @click="onOpenExpand" title="在四周扩展地图边界，已有内容自动位移">⬚ 扩展边界</button>
       <button class="btn" @click="onNewProject" title="新建工程（会清空当前内容）">＋ 新建</button>
       <button class="btn" @click="onImport">导入</button>
       <button class="btn primary" @click="onExportJson">导出 JSON</button>
       <button class="btn primary" @click="onExportTmx">导出 TMX</button>
     </div>
   </div>
+
+  <!-- 扩展边界弹窗 -->
+  <div v-if="expandOpen" class="modal-mask" @click.self="expandOpen = false">
+    <div class="modal">
+      <div class="modal-head">扩展地图边界</div>
+      <div class="modal-body">
+        <div class="expand-grid">
+          <div class="expand-cell empty"></div>
+          <div class="expand-cell">
+            <label>上</label>
+            <input type="number" min="0" max="200" v-model.number="expandTop" />
+          </div>
+          <div class="expand-cell empty"></div>
+          <div class="expand-cell">
+            <label>左</label>
+            <input type="number" min="0" max="200" v-model.number="expandLeft" />
+          </div>
+          <div class="expand-cell center-label">地图<br/>{{ store.map.width }}×{{ store.map.height }}</div>
+          <div class="expand-cell">
+            <label>右</label>
+            <input type="number" min="0" max="200" v-model.number="expandRight" />
+          </div>
+          <div class="expand-cell empty"></div>
+          <div class="expand-cell">
+            <label>下</label>
+            <input type="number" min="0" max="200" v-model.number="expandBottom" />
+          </div>
+          <div class="expand-cell empty"></div>
+        </div>
+        <div class="expand-preview" v-if="previewSize">
+          预览：{{ store.map.width }}×{{ store.map.height }} → {{ previewSize.w }}×{{ previewSize.h }}
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" @click="expandOpen = false">取消</button>
+        <button class="btn primary" @click="onExpand">确定扩展</button>
+      </div>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue';
-import { store, loadProject, newProject } from '@/store';
+import { store, loadProject, newProject, expandMapBorders } from '@/store';
 import { downloadText, exportProjectJson } from '@/export/exportJson';
 import { exportTmx } from '@/export/exportTmx';
 import { undo, redo, canUndo, canRedo } from '@/editor/history';
@@ -62,6 +102,31 @@ const w = ref(store.map.width);
 const h = ref(store.map.height);
 const tw = ref(store.map.tileWidth);
 const th = ref(store.map.tileHeight);
+
+// 扩展边界弹窗
+const expandOpen = ref(false);
+const expandTop = ref(0);
+const expandRight = ref(0);
+const expandBottom = ref(0);
+const expandLeft = ref(0);
+const previewSize = computed(() => {
+  const t = expandTop.value, r = expandRight.value, b = expandBottom.value, l = expandLeft.value;
+  if (t + r + b + l === 0) return null;
+  return { w: store.map.width + l + r, h: store.map.height + t + b };
+});
+function onOpenExpand() {
+  expandTop.value = 0;
+  expandRight.value = 0;
+  expandBottom.value = 0;
+  expandLeft.value = 0;
+  expandOpen.value = true;
+}
+function onExpand() {
+  expandMapBorders(expandTop.value, expandRight.value, expandBottom.value, expandLeft.value);
+  expandOpen.value = false;
+  w.value = store.map.width;
+  h.value = store.map.height;
+}
 
 // 用 store 的某个会随每次操作变化的标志触发重算（这里偷懒：用 buildings/regions/markers 长度 + 内容序列化）
 const undoAvailable = computed(() => {
@@ -338,5 +403,80 @@ input[type='number'] {
 }
 .bg-opacity {
   width: 60px;
+}
+
+/* 扩展边界弹窗 */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.modal {
+  width: 340px;
+  background: #2a2a2a;
+  border: 1px solid #1a1a1a;
+  border-radius: 6px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+}
+.modal-head {
+  padding: 10px 14px;
+  font-weight: bold;
+  border-bottom: 1px solid #1a1a1a;
+}
+.modal-body {
+  padding: 12px 14px;
+}
+.modal-foot {
+  padding: 10px 14px;
+  border-top: 1px solid #1a1a1a;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.expand-grid {
+  display: grid;
+  grid-template-columns: 80px 80px 80px;
+  grid-template-rows: auto auto auto;
+  gap: 8px;
+  justify-content: center;
+}
+.expand-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.expand-cell.empty {
+  visibility: hidden;
+}
+.expand-cell.center-label {
+  font-size: 12px;
+  color: #aaa;
+  text-align: center;
+  line-height: 1.5;
+  justify-content: center;
+}
+.expand-cell label {
+  font-size: 11px;
+  color: #aaa;
+}
+.expand-cell input {
+  width: 60px;
+  padding: 3px 5px;
+  background: #333;
+  border: 1px solid #444;
+  border-radius: 3px;
+  font-size: 13px;
+  text-align: center;
+}
+.expand-preview {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #5bc0de;
+  text-align: center;
 }
 </style>

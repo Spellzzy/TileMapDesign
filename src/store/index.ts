@@ -156,6 +156,53 @@ export function setMapSize(w: number, h: number) {
   store.map.height = Math.max(1, Math.floor(h));
 }
 
+/**
+ * 扩展地图边界：在四周各加指定宽度，已有内容整体位移
+ * @param top    上方扩展格数
+ * @param right  右侧扩展格数
+ * @param bottom 下方扩展格数
+ * @param left   左侧扩展格数
+ */
+export function expandMapBorders(top: number, right: number, bottom: number, left: number) {
+  top = Math.max(0, Math.floor(top));
+  right = Math.max(0, Math.floor(right));
+  bottom = Math.max(0, Math.floor(bottom));
+  left = Math.max(0, Math.floor(left));
+  if (top + right + bottom + left === 0) return;
+
+  pushHistory('expand map borders');
+  const dx = left;
+  const dy = top;
+
+  // 扩尺寸
+  store.map.width += left + right;
+  store.map.height += top + bottom;
+
+  // 偏移所有建筑
+  for (const b of store.buildings) {
+    b.x += dx;
+    b.y += dy;
+  }
+
+  // 偏移所有区域
+  for (const r of store.regions) {
+    if (r.kind === 'rect') {
+      r.minX += dx; r.maxX += dx;
+      r.minY += dy; r.maxY += dy;
+    } else if (r.kind === 'polygon') {
+      for (const p of r.points) { p.x += dx; p.y += dy; }
+    } else {
+      for (const t of r.tiles) { t.x += dx; t.y += dy; }
+    }
+  }
+
+  // 偏移所有标记
+  for (const m of store.markers) {
+    m.x += dx;
+    m.y += dy;
+  }
+}
+
 export function setTool(t: EditorTool) {
   store.tool = t;
   if (t !== 'placeBuilding') store.activePresetId = null;
@@ -881,7 +928,43 @@ export function exportProject(): MapProject {
 
 export function loadProject(p: MapProject) {
   store.map = { ...p.map };
-  store.buildings = p.buildings.map((b) => ({ ...b }));
+
+  // 用导入 JSON 里的建筑信息更新本地建筑库（导入工程是权威数据）
+  for (const b of p.buildings) {
+    const existing = store.presets.find((preset) => preset.name === b.name);
+    if (existing) {
+      // 同名：更新本地预设为导入版本的属性
+      existing.configId = b.configId;
+      existing.width = b.width;
+      existing.height = b.height;
+      existing.color = b.color;
+      if (b.textColor !== undefined) existing.textColor = b.textColor;
+      if (b.res !== undefined) existing.res = b.res;
+    } else {
+      // 本地没有：新增预设
+      const newPreset: BuildingPreset = {
+        presetId: 'preset_' + uuid().slice(0, 6),
+        name: b.name,
+        configId: b.configId,
+        width: b.width,
+        height: b.height,
+        color: b.color,
+        textColor: b.textColor,
+        res: b.res,
+      };
+      store.presets.push(newPreset);
+    }
+  }
+
+  // 加载建筑时匹配本地 presetId
+  store.buildings = p.buildings.map((b) => {
+    const clone = { ...b };
+    const matched = store.presets.find((preset) => preset.name === b.name);
+    if (matched) {
+      clone.presetId = matched.presetId;
+    }
+    return clone;
+  });
   store.layers = p.layers.map((l) => ({ ...l }));
   store.regions = p.regions.map((r) => deepClone(r));
   store.markers = p.markers.map((m) => ({ ...m }));
