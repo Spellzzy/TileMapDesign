@@ -280,6 +280,61 @@ export class PixiStage {
     this.app?.destroy(true, { children: true });
   }
 
+  /** 导出地图为去背景 PNG 图片 */
+  async exportMapToPNG(): Promise<Blob | null> {
+    const app = this.app;
+    const map = store.map;
+    const bounds = mapBounds(map);
+    const w = Math.ceil(bounds.maxX - bounds.minX);
+    const h = Math.ceil(bounds.maxY - bounds.minY);
+    if (w <= 0 || h <= 0) return null;
+
+    // 保存当前状态
+    const prevScale = this.scale;
+    const prevOffsetX = this.offsetX;
+    const prevOffsetY = this.offsetY;
+    const prevW = app.screen.width;
+    const prevH = app.screen.height;
+
+    // 设定内切尺寸：以 mapBounds 为裁剪矩形
+    const padding = 4;
+    const renderW = w + padding * 2;
+    const renderH = h + padding * 2;
+
+    // 渲染到离屏 canvas
+    return new Promise((resolve) => {
+      app.renderer.resize(renderW, renderH);
+      this.scale = 1;
+      this.offsetX = -bounds.minX + padding;
+      this.offsetY = -bounds.minY + padding;
+      this.applyTransform();
+      app.render();
+
+      // 提取图像
+      try {
+        const extract = (app.renderer as any).extract;
+        const canvas = extract?.canvas?.(app.stage) as HTMLCanvasElement | undefined;
+        if (canvas) {
+          canvas.toBlob((blob) => resolve(blob), 'image/png');
+        } else {
+          resolve(null);
+        }
+      } catch {
+        resolve(null);
+      }
+
+      // 恢复状态
+      setTimeout(() => {
+        app.renderer.resize(prevW, prevH);
+        this.scale = prevScale;
+        this.offsetX = prevOffsetX;
+        this.offsetY = prevOffsetY;
+        this.applyTransform();
+        app.render();
+      }, 100);
+    });
+  }
+
   /* ============================================================
    * 视图：缩放 / 平移
    * ========================================================== */

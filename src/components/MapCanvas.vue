@@ -15,6 +15,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from 'vue';
 import { PixiStage } from '@/renderer/PixiStage';
+import { setPngExportFn } from '@/store';
 import type { GridPos } from '@/types';
 
 const hostRef = ref<HTMLDivElement | null>(null);
@@ -28,9 +29,11 @@ onMounted(() => {
   stage.onHoverChange = (t) => {
     hover.value = t;
   };
+  setPngExportFn(() => stage!.exportMapToPNG());
 });
 
 onBeforeUnmount(() => {
+  setPngExportFn(null);
   stage?.destroy();
   stage = null;
 });

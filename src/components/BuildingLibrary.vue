@@ -1,7 +1,11 @@
 <template>
   <div class="library">
-    <div class="section-title">建筑库（点击选中后地图上点放置）</div>
-    <div class="list">
+    <div class="section-title library-head" @click="open = !open">
+      <span class="caret">{{ open ? '▼' : '▶' }}</span>
+      <span>建筑库（点击选中后地图上点放置）</span>
+      <span class="count">{{ store.presets.length }}</span>
+    </div>
+    <div class="list" v-show="open">
       <div
         v-for="p in store.presets"
         :key="p.presetId"
@@ -19,7 +23,7 @@
         <button class="ico danger" title="删除" @click.stop="onDelete(p)">×</button>
       </div>
     </div>
-    <div class="add-row">
+    <div class="add-row" v-show="open">
       <button class="btn" @click="onAddPreset">+ 新建建筑</button>
     </div>
 
@@ -85,6 +89,8 @@ import {
   countInstancesOfPreset,
 } from '@/store';
 import type { BuildingPreset } from '@/types';
+
+const open = ref(true);
 
 function onSelect(id: string) {
   setTool('placeBuilding');
@@ -217,6 +223,27 @@ function onDelete(p: BuildingPreset) {
   font-size: 11px;
   color: #888;
   margin-bottom: 6px;
+}
+.library-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  cursor: pointer;
+  user-select: none;
+}
+.library-head:hover {
+  color: #ccc;
+}
+.library-head .caret {
+  font-size: 9px;
+  color: #aaa;
+  flex: 0 0 12px;
+}
+.library-head .count {
+  margin-left: auto;
+  color: #888;
+  font-size: 11px;
 }
 .list {
   overflow: auto;

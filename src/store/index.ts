@@ -1006,3 +1006,9 @@ function deepClone<T>(o: T): T {
  * ========================================================== */
 
 export const layerCount = computed(() => store.layers.length);
+
+/** PNG 导出钩子：MapCanvas 挂载时注入，TopBar 调用 */
+export let pngExportFn: (() => Promise<Blob | null>) | null = null;
+export function setPngExportFn(fn: (() => Promise<Blob | null>) | null) {
+  pngExportFn = fn;
+}

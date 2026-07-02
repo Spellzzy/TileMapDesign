@@ -46,6 +46,7 @@
       <button class="btn" @click="onImport">导入</button>
       <button class="btn primary" @click="onExportJson">导出 JSON</button>
       <button class="btn primary" @click="onExportTmx">导出 TMX</button>
+      <button class="btn primary" @click="onExportPng">导出 PNG</button>
     </div>
   </div>
 
@@ -91,7 +92,7 @@
 
 <script setup lang="ts">
 import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue';
-import { store, loadProject, newProject, expandMapBorders } from '@/store';
+import { store, loadProject, newProject, expandMapBorders, pngExportFn } from '@/store';
 import { downloadText, exportProjectJson } from '@/export/exportJson';
 import { exportTmx } from '@/export/exportTmx';
 import { undo, redo, canUndo, canRedo } from '@/editor/history';
@@ -253,6 +254,18 @@ function onExportJson() {
 function onExportTmx() {
   const txt = exportTmx();
   downloadText('map.tmx', txt, 'application/xml');
+}
+
+async function onExportPng() {
+  if (!pngExportFn) return;
+  const blob = await pngExportFn();
+  if (!blob) return;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'map.png';
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 /* ---------- 参考背景图 ---------- */

@@ -1,5 +1,23 @@
 <template>
   <div class="panel">
+    <!-- ===== 搜索 & 过滤 ===== -->
+    <div class="search-bar">
+      <input
+        v-model="searchQuery"
+        class="search-input"
+        placeholder="搜索名称…"
+        @keydown.escape="searchQuery = ''"
+      />
+      <button v-if="searchQuery" class="search-clear" @click="searchQuery = ''">✕</button>
+    </div>
+    <div class="filter-tags">
+      <label :class="{ on: filterBuilding }"><input type="checkbox" v-model="filterBuilding" /> 建筑</label>
+      <label :class="{ on: filterRect }"><input type="checkbox" v-model="filterRect" /> ▭</label>
+      <label :class="{ on: filterPolygon }"><input type="checkbox" v-model="filterPolygon" /> ⬠</label>
+      <label :class="{ on: filterTiles }"><input type="checkbox" v-model="filterTiles" /> 🖌</label>
+      <label :class="{ on: filterMarker }"><input type="checkbox" v-model="filterMarker" /> 📍</label>
+    </div>
+
     <!-- ===== 建筑列表（独立分组） ===== -->
     <div class="group buildings-group">
       <div class="group-head" @click="buildingsOpen = !buildingsOpen">
@@ -15,9 +33,9 @@
         <span class="count">{{ store.buildings.length }}</span>
       </div>
       <div v-show="buildingsOpen" class="group-body scroll">
-        <div v-if="!store.buildings.length" class="empty">（暂无建筑）</div>
+        <div v-if="!filteredBuildings.length" class="empty">（暂无匹配）</div>
         <div
-          v-for="b in store.buildings"
+          v-for="b in filteredBuildings"
           :key="b.uid"
           class="obj-item"
           :class="{ selected: isSelected('building', b.uid), hidden: b.visible === false }"
@@ -94,13 +112,13 @@
           <!-- 图层下的对象 -->
           <div v-show="openedSet[l.layerId]" class="layer-body">
             <div
-              v-if="!regionsOf(l.layerId).length && !markersOf(l.layerId).length"
+              v-if="!filteredRegions(l.layerId).length && !filteredMarkers(l.layerId).length"
               class="empty"
             >
               （此图层暂无内容）
             </div>
             <div
-              v-for="r in regionsOf(l.layerId)"
+              v-for="r in filteredRegions(l.layerId)"
               :key="r.regionId"
               class="obj-item"
               :class="{
@@ -135,7 +153,7 @@
               <button class="ico danger small" title="删除" @click.stop="onDeleteRegion(r.regionId)">×</button>
             </div>
             <div
-              v-for="mk in markersOf(l.layerId)"
+              v-for="mk in filteredMarkers(l.layerId)"
               :key="mk.markerId"
               class="obj-item"
               :class="{ selected: isSelected('marker', mk.markerId), hidden: mk.visible === false }"
@@ -202,6 +220,42 @@ import type { Region } from '@/types';
 import { beginCoalesce, endCoalesce } from '@/editor/history';
 
 const buildingsOpen = ref(true);
+
+/** 搜索过滤 */
+const searchQuery = ref('');
+const filterBuilding = ref(true);
+const filterRect = ref(true);
+const filterPolygon = ref(true);
+const filterTiles = ref(true);
+const filterMarker = ref(true);
+
+function matchName(name: string): boolean {
+  if (!searchQuery.value) return true;
+  return name.toLowerCase().includes(searchQuery.value.toLowerCase());
+}
+
+const filteredBuildings = computed(() => {
+  if (!filterBuilding.value) return [];
+  return store.buildings.filter((b) => matchName(b.name));
+});
+
+function filteredRegions(layerId: string): Region[] {
+  if (!searchQuery.value && filterRect.value && filterPolygon.value && filterTiles.value) {
+    return regionsOf(layerId);
+  }
+  return regionsOf(layerId).filter((r) => {
+    if (!matchName(r.name)) return false;
+    if (r.kind === 'rect' && !filterRect.value) return false;
+    if (r.kind === 'polygon' && !filterPolygon.value) return false;
+    if (r.kind === 'tiles' && !filterTiles.value) return false;
+    return true;
+  });
+}
+
+function filteredMarkers(layerId: string) {
+  if (!filterMarker.value) return [];
+  return markersOf(layerId).filter((m) => matchName(m.name));
+}
 
 /** 多选区域（用于"合并区域"功能）。仅区域条目参与；标记/建筑无多选语义。
  *  注意：用 ref<Set> + new Set(...) 替换的写法，避开 reactive(Set) 在
@@ -290,7 +344,7 @@ function markersOf(layerId: string) {
   return store.markers.filter((m) => m.layerId === layerId);
 }
 function countOfLayer(layerId: string) {
-  return regionsOf(layerId).length + markersOf(layerId).length;
+  return filteredRegions(layerId).length + filteredMarkers(layerId).length;
 }
 
 function kindLabel(k: Region['kind']) {
@@ -519,6 +573,66 @@ onBeforeUnmount(() => {
   overflow: hidden;
   min-height: 0;
   gap: 8px;
+}
+
+/* 搜索 */
+.search-bar {
+  display: flex;
+  gap: 4px;
+  position: relative;
+  flex: 0 0 auto;
+}
+.search-input {
+  flex: 1;
+  padding: 4px 8px;
+  background: #1f1f1f;
+  border: 1px solid #444;
+  border-radius: 3px;
+  font-size: 12px;
+  color: #ddd;
+}
+.search-input:focus {
+  outline: none;
+  border-color: #2d6cdf;
+}
+.search-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: #888;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.search-clear:hover {
+  color: #fff;
+}
+/* 类型筛选标签 */
+.filter-tags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+.filter-tags label {
+  font-size: 11px;
+  color: #777;
+  cursor: pointer;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.filter-tags label.on {
+  color: #ccc;
+}
+.filter-tags label input[type="checkbox"] {
+  width: 12px;
+  height: 12px;
+  accent-color: #2d6cdf;
 }
 
 /* 分组 */
