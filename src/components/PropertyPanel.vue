@@ -12,11 +12,15 @@
           <li>Q - 框选（屏幕矩形）</li>
           <li>P - 多边形（绘制中 Ctrl+Z 撤回顶点 / 右键或 Enter 完成）</li>
           <li>T - 刷子</li>
+          <li>E - 橡皮</li>
           <li>M - 点标记</li>
           <li>Del - 删除选中</li>
           <li>Esc - 取消</li>
           <li>Ctrl+Z - 撤销</li>
           <li>Ctrl+Y / Ctrl+Shift+Z - 重做</li>
+          <li>F - 视口聚焦选中对象</li>
+          <li>↑↓←→ - 选中区域时微调 1 格</li>
+          <li>Ctrl+点击 - 多选 / 取消区域</li>
         </ul>
       </div>
     </template>
@@ -181,8 +185,10 @@ import {
   flipRegionVisualVert,
   clearSelection,
   setTool,
+  focusFn,
 } from '@/store';
 import { undo, redo } from '@/editor/history';
+import { tileToWorld, vertexToWorld } from '@/editor/coordinate';
 import type {
   BuildingInstance,
   MarkerInstance,
@@ -326,6 +332,46 @@ function onKey(e: KeyboardEvent) {
     if (e.code === 'ArrowDown')  { e.preventDefault(); moveRegion(store.selection.id, 0, 1); return; }
     if (e.code === 'ArrowLeft')  { e.preventDefault(); moveRegion(store.selection.id, -1, 0); return; }
     if (e.code === 'ArrowRight') { e.preventDefault(); moveRegion(store.selection.id, 1, 0); return; }
+  }
+
+  // F 键：视口聚焦选中对象
+  if (e.code === 'KeyF' && store.selection.id && focusFn) {
+    e.preventDefault();
+    const { type, id } = store.selection;
+    let wx = 0, wy = 0;
+    const map = store.map;
+    if (type === 'building') {
+      const b = store.buildings.find((x) => x.uid === id);
+      if (b) {
+        const p = tileToWorld({ x: b.x + b.width / 2 - 0.5, y: b.y + b.height / 2 - 0.5 }, map);
+        wx = p.x; wy = p.y;
+      }
+    } else if (type === 'region') {
+      const r = store.regions.find((x) => x.regionId === id);
+      if (r) {
+        if (r.kind === 'rect') {
+          const p = vertexToWorld({ x: (r.minX + r.maxX) / 2, y: (r.minY + r.maxY) / 2 }, map);
+          wx = p.x; wy = p.y;
+        } else if (r.kind === 'polygon' && r.points.length) {
+          let sx = 0, sy = 0;
+          for (const pt of r.points) { sx += pt.x; sy += pt.y; }
+          const p = vertexToWorld({ x: sx / r.points.length, y: sy / r.points.length }, map);
+          wx = p.x; wy = p.y;
+        } else if (r.kind === 'tiles' && r.tiles.length) {
+          const t = r.tiles[0];
+          const p = tileToWorld(t, map);
+          wx = p.x; wy = p.y;
+        }
+      }
+    } else if (type === 'marker') {
+      const m = store.markers.find((x) => x.markerId === id);
+      if (m) {
+        const p = tileToWorld({ x: m.x, y: m.y }, map);
+        wx = p.x; wy = p.y;
+      }
+    }
+    if (wx !== 0 || wy !== 0) focusFn(wx, wy);
+    return;
   }
 
   if (e.code === 'KeyS') setTool('select');

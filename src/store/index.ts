@@ -161,45 +161,77 @@ export function setMapSize(w: number, h: number) {
  * @param top    上方扩展格数
  * @param right  右侧扩展格数
  * @param bottom 下方扩展格数
- * @param left   左侧扩展格数
+ * @param left   左侧格数（正=扩展，负=缩减）
  */
 export function expandMapBorders(top: number, right: number, bottom: number, left: number) {
-  top = Math.max(0, Math.floor(top));
-  right = Math.max(0, Math.floor(right));
-  bottom = Math.max(0, Math.floor(bottom));
-  left = Math.max(0, Math.floor(left));
+  top = Math.floor(top);
+  right = Math.floor(right);
+  bottom = Math.floor(bottom);
+  left = Math.floor(left);
   if (top + right + bottom + left === 0) return;
 
-  pushHistory('expand map borders');
+  const oldW = store.map.width;
+  const oldH = store.map.height;
+  const newW = Math.max(1, oldW + left + right);
+  const newH = Math.max(1, oldH + top + bottom);
+
+  pushHistory('resize map borders');
   const dx = left;
   const dy = top;
 
-  // 扩尺寸
-  store.map.width += left + right;
-  store.map.height += top + bottom;
+  // 更新尺寸
+  store.map.width = newW;
+  store.map.height = newH;
 
-  // 偏移所有建筑
-  for (const b of store.buildings) {
+  // 偏移 + 修剪所有建筑
+  for (let i = store.buildings.length - 1; i >= 0; i--) {
+    const b = store.buildings[i];
     b.x += dx;
     b.y += dy;
-  }
-
-  // 偏移所有区域
-  for (const r of store.regions) {
-    if (r.kind === 'rect') {
-      r.minX += dx; r.maxX += dx;
-      r.minY += dy; r.maxY += dy;
-    } else if (r.kind === 'polygon') {
-      for (const p of r.points) { p.x += dx; p.y += dy; }
-    } else {
-      for (const t of r.tiles) { t.x += dx; t.y += dy; }
+    // 完全移出边界则删除
+    if (b.x + b.width <= 0 || b.y + b.height <= 0 || b.x >= newW || b.y >= newH) {
+      store.buildings.splice(i, 1);
+      if (store.selection.id === b.uid) clearSelection();
     }
   }
 
-  // 偏移所有标记
-  for (const m of store.markers) {
+  // 偏移 + 修剪所有区域
+  for (let i = store.regions.length - 1; i >= 0; i--) {
+    const r = store.regions[i];
+    if (r.kind === 'rect') {
+      r.minX += dx; r.maxX += dx;
+      r.minY += dy; r.maxY += dy;
+      if (r.maxX <= 0 || r.maxY <= 0 || r.minX >= newW || r.minY >= newH) {
+        store.regions.splice(i, 1);
+        if (store.selection.id === r.regionId) clearSelection();
+      }
+    } else if (r.kind === 'polygon') {
+      for (const p of r.points) { p.x += dx; p.y += dy; }
+      if (r.points.every((p) => p.x < 0 || p.y < 0 || p.x > newW || p.y > newH)) {
+        store.regions.splice(i, 1);
+        if (store.selection.id === r.regionId) clearSelection();
+      }
+    } else {
+      const src = r.tiles;
+      r.tiles = src.map((t) => ({ x: t.x + dx, y: t.y + dy }));
+      // 过滤出界格子
+      r.tiles = r.tiles.filter((t) => t.x >= 0 && t.y >= 0 && t.x < newW && t.y < newH);
+      if (r.tiles.length === 0) {
+        store.regions.splice(i, 1);
+        if (store.selection.id === r.regionId) clearSelection();
+      }
+    }
+  }
+
+  // 偏移 + 修剪所有标记
+  for (let i = store.markers.length - 1; i >= 0; i--) {
+    const m = store.markers[i];
     m.x += dx;
     m.y += dy;
+    if (m.x < 0 || m.y < 0 || m.x >= newW || m.y >= newH) {
+      store.markers.splice(i, 1);
+      if (store.selection.id === m.markerId) clearSelection();
+    }
   }
 }
 
@@ -1011,4 +1043,10 @@ export const layerCount = computed(() => store.layers.length);
 export let pngExportFn: (() => Promise<Blob | null>) | null = null;
 export function setPngExportFn(fn: (() => Promise<Blob | null>) | null) {
   pngExportFn = fn;
+}
+
+/** 视口聚焦钩子：MapCanvas 挂载时注入，PropertyPanel 按 F 调用 */
+export let focusFn: ((wx: number, wy: number) => void) | null = null;
+export function setFocusFn(fn: ((wx: number, wy: number) => void) | null) {
+  focusFn = fn;
 }

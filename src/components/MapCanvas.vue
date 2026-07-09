@@ -15,7 +15,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from 'vue';
 import { PixiStage } from '@/renderer/PixiStage';
-import { setPngExportFn } from '@/store';
+import { setPngExportFn, setFocusFn } from '@/store';
 import type { GridPos } from '@/types';
 
 const hostRef = ref<HTMLDivElement | null>(null);
@@ -30,10 +30,12 @@ onMounted(() => {
     hover.value = t;
   };
   setPngExportFn(() => stage!.exportMapToPNG());
+  setFocusFn((wx, wy) => stage!.focusOn(wx, wy));
 });
 
 onBeforeUnmount(() => {
   setPngExportFn(null);
+  setFocusFn(null);
   stage?.destroy();
   stage = null;
 });

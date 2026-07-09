@@ -46,6 +46,7 @@
       <button class="btn" @click="onImport">导入</button>
       <button class="btn primary" @click="onExportJson">导出 JSON</button>
       <button class="btn primary" @click="onExportTmx">导出 TMX</button>
+      <button class="btn primary" @click="onExportXml">导出 XML</button>
       <button class="btn primary" @click="onExportPng">导出 PNG</button>
     </div>
   </div>
@@ -59,22 +60,22 @@
           <div class="expand-cell empty"></div>
           <div class="expand-cell">
             <label>上</label>
-            <input type="number" min="0" max="200" v-model.number="expandTop" />
+            <input type="number" min="-500" max="200" v-model.number="expandTop" />
           </div>
           <div class="expand-cell empty"></div>
           <div class="expand-cell">
             <label>左</label>
-            <input type="number" min="0" max="200" v-model.number="expandLeft" />
+            <input type="number" min="-500" max="200" v-model.number="expandLeft" />
           </div>
           <div class="expand-cell center-label">地图<br/>{{ store.map.width }}×{{ store.map.height }}</div>
           <div class="expand-cell">
             <label>右</label>
-            <input type="number" min="0" max="200" v-model.number="expandRight" />
+            <input type="number" min="-500" max="200" v-model.number="expandRight" />
           </div>
           <div class="expand-cell empty"></div>
           <div class="expand-cell">
             <label>下</label>
-            <input type="number" min="0" max="200" v-model.number="expandBottom" />
+            <input type="number" min="-500" max="200" v-model.number="expandBottom" />
           </div>
           <div class="expand-cell empty"></div>
         </div>
@@ -95,6 +96,7 @@ import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue';
 import { store, loadProject, newProject, expandMapBorders, pngExportFn } from '@/store';
 import { downloadText, exportProjectJson } from '@/export/exportJson';
 import { exportTmx } from '@/export/exportTmx';
+import { exportXml } from '@/export/exportXml';
 import { undo, redo, canUndo, canRedo } from '@/editor/history';
 import { saveNow, clearLocal } from '@/editor/persistence';
 import type { MapProject } from '@/types';
@@ -112,8 +114,10 @@ const expandBottom = ref(0);
 const expandLeft = ref(0);
 const previewSize = computed(() => {
   const t = expandTop.value, r = expandRight.value, b = expandBottom.value, l = expandLeft.value;
-  if (t + r + b + l === 0) return null;
-  return { w: store.map.width + l + r, h: store.map.height + t + b };
+  const nw = Math.max(1, store.map.width + l + r);
+  const nh = Math.max(1, store.map.height + t + b);
+  if (nw === store.map.width && nh === store.map.height) return null;
+  return { w: nw, h: nh };
 });
 function onOpenExpand() {
   expandTop.value = 0;
@@ -254,6 +258,11 @@ function onExportJson() {
 function onExportTmx() {
   const txt = exportTmx();
   downloadText('map.tmx', txt, 'application/xml');
+}
+
+function onExportXml() {
+  const txt = exportXml();
+  downloadText('map_data.xml', txt, 'application/xml');
 }
 
 async function onExportPng() {

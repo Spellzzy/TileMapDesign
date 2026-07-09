@@ -2,6 +2,7 @@ import {
   Application,
   Container,
   Graphics,
+  RenderTexture,
   Sprite,
   Texture,
   Text,
@@ -280,59 +281,67 @@ export class PixiStage {
     this.app?.destroy(true, { children: true });
   }
 
+  /** 视口聚焦：将指定世界坐标移到屏幕中心 */
+  focusOn(worldX: number, worldY: number) {
+    this.offsetX = this.app.screen.width / 2 - worldX * this.scale;
+    this.offsetY = this.app.screen.height / 2 - worldY * this.scale;
+    this.applyTransform();
+  }
+
   /** 导出地图为去背景 PNG 图片 */
   async exportMapToPNG(): Promise<Blob | null> {
     const app = this.app;
     const map = store.map;
     const bounds = mapBounds(map);
-    const w = Math.ceil(bounds.maxX - bounds.minX);
-    const h = Math.ceil(bounds.maxY - bounds.minY);
-    if (w <= 0 || h <= 0) return null;
+    const bw = Math.ceil(bounds.maxX - bounds.minX);
+    const bh = Math.ceil(bounds.maxY - bounds.minY);
+    if (bw <= 0 || bh <= 0) return null;
+
+    const padding = 4;
+    const outW = bw + padding * 2;
+    const outH = bh + padding * 2;
 
     // 保存当前状态
     const prevScale = this.scale;
     const prevOffsetX = this.offsetX;
     const prevOffsetY = this.offsetY;
-    const prevW = app.screen.width;
-    const prevH = app.screen.height;
-
-    // 设定内切尺寸：以 mapBounds 为裁剪矩形
-    const padding = 4;
-    const renderW = w + padding * 2;
-    const renderH = h + padding * 2;
-
-    // 渲染到离屏 canvas
-    return new Promise((resolve) => {
-      app.renderer.resize(renderW, renderH);
-      this.scale = 1;
-      this.offsetX = -bounds.minX + padding;
-      this.offsetY = -bounds.minY + padding;
+    const restore = () => {
+      this.scale = prevScale;
+      this.offsetX = prevOffsetX;
+      this.offsetY = prevOffsetY;
       this.applyTransform();
       app.render();
+    };
 
-      // 提取图像
-      try {
-        const extract = (app.renderer as any).extract;
-        const canvas = extract?.canvas?.(app.stage) as HTMLCanvasElement | undefined;
-        if (canvas) {
-          canvas.toBlob((blob) => resolve(blob), 'image/png');
-        } else {
-          resolve(null);
-        }
-      } catch {
-        resolve(null);
+    // 调视口：scale=1，地图内切偏移
+    this.scale = 1;
+    this.offsetX = -bounds.minX + padding;
+    this.offsetY = -bounds.minY + padding;
+    this.applyTransform();
+
+    // 用 RenderTexture 离屏渲染，不受 app canvas 尺寸限制
+    try {
+      const rt = RenderTexture.create({ width: outW, height: outH });
+      app.renderer.render(this.viewport, { renderTexture: rt });
+
+      const extract = (app.renderer as any).extract;
+      const canvas = extract?.canvas?.(rt) as HTMLCanvasElement | undefined;
+      rt.destroy();
+
+      restore();
+
+      if (canvas && canvas.width > 0 && canvas.height > 0) {
+        return new Promise<Blob>((resolve) => {
+          canvas.toBlob((blob) => {
+            if (blob) resolve(blob);
+          }, 'image/png');
+        });
       }
-
-      // 恢复状态
-      setTimeout(() => {
-        app.renderer.resize(prevW, prevH);
-        this.scale = prevScale;
-        this.offsetX = prevOffsetX;
-        this.offsetY = prevOffsetY;
-        this.applyTransform();
-        app.render();
-      }, 100);
-    });
+      return null;
+    } catch {
+      restore();
+      return null;
+    }
   }
 
   /* ============================================================
