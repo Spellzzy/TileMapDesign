@@ -328,13 +328,16 @@ export function addBuilding(
   const preset = getPreset(presetId);
   if (!preset) return null;
   pushHistory('add building');
+  // 根据建筑尺寸调整记录坐标：
+  // 1×1 → 当前格 | 2×2 → 右下角(+1,+1) | 3×3 → 中心(+1,+1)
+  const offset = preset.width === 3 ? 1 : (preset.width === 2 ? 1 : 0);
   const inst: BuildingInstance = {
     uid: 'b_' + uuid().slice(0, 8),
     presetId,
     configId: preset.configId,
     name: preset.name,
-    x: gridX,
-    y: gridY,
+    x: gridX + offset,
+    y: gridY + offset,
     width: preset.width,
     height: preset.height,
     color: preset.color,
@@ -949,7 +952,7 @@ export function convertMarkerToRegion(id: string): RegionTiles | null {
 
 export function exportProject(): MapProject {
   return {
-    version: 1,
+    version: 2,
     map: { ...store.map },
     buildings: store.buildings.map((b) => ({ ...b })),
     layers: store.layers.map((l) => ({ ...l })),
@@ -988,12 +991,22 @@ export function loadProject(p: MapProject) {
     }
   }
 
-  // 加载建筑时匹配本地 presetId
+  // 加载建筑时匹配本地 presetId，version<2 的旧版左上角坐标自动转为新版
+  const isOldVersion = (p.version ?? 1) < 2;
   store.buildings = p.buildings.map((b) => {
     const clone = { ...b };
     const matched = store.presets.find((preset) => preset.name === b.name);
     if (matched) {
       clone.presetId = matched.presetId;
+    }
+    if (isOldVersion) {
+      // 旧版：左上角坐标 → 新版：右下角/中心
+      const w = clone.width || 1;
+      const h = clone.height || 1;
+      const offsetX = w >= 3 ? 1 : (w === 2 ? 1 : 0);
+      const offsetY = h >= 3 ? 1 : (h === 2 ? 1 : 0);
+      clone.x += offsetX;
+      clone.y += offsetY;
     }
     return clone;
   });
@@ -1010,7 +1023,7 @@ export function loadProject(p: MapProject) {
 /** 新建工程：重置为初始空地图（保留 preset 库） */
 export function newProject() {
   loadProject({
-    version: 1,
+    version: 2,
     map: { ...DEFAULT_MAP },
     buildings: [],
     layers: [

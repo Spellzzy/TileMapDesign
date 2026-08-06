@@ -493,6 +493,7 @@ export class PixiStage {
             const b = store.buildings.find((x) => x.uid === hit.id);
             if (b) {
               this.dragBuildingUid = b.uid;
+              // 拖拽偏移量基于存储坐标（右下角/中心），不是显示用左上角
               this.dragBuildingOffset = { x: tile.x - b.x, y: tile.y - b.y };
               // 拖动期间合并为单步撤销
               beginCoalesce('move building');
@@ -879,7 +880,10 @@ export class PixiStage {
     for (let i = store.buildings.length - 1; i >= 0; i--) {
       const b = store.buildings[i];
       if (b.visible === false) continue;
-      if (this.pointInTileRect(world, b.x, b.y, b.width, b.height))
+      // 命中检测也需用显示用的左上角坐标
+      const hox = b.width >= 3 ? b.x - 1 : (b.width === 2 ? b.x - 1 : b.x);
+      const hoy = b.height >= 3 ? b.y - 1 : (b.height === 2 ? b.y - 1 : b.y);
+      if (this.pointInTileRect(world, hox, hoy, b.width, b.height))
         return { type: 'building', id: b.uid };
     }
     // 区域
@@ -1208,11 +1212,14 @@ export class PixiStage {
       if (b.visible === false) continue;
       const node = new Container();
       const g = new Graphics();
-      this.drawTileRect(g, b.x, b.y, b.width, b.height, b.color, 0.9);
+      // 显示始终以建筑左上角顶点为绘制原点
+      const displayOx = b.width >= 3 ? b.x - 1 : (b.width === 2 ? b.x - 1 : b.x);
+      const displayOy = b.height >= 3 ? b.y - 1 : (b.height === 2 ? b.y - 1 : b.y);
+      this.drawTileRect(g, displayOx, displayOy, b.width, b.height, b.color, 0.9);
       node.addChild(g);
 
       const center = tileToWorld(
-        { x: b.x + b.width / 2 - 0.5, y: b.y + b.height / 2 - 0.5 },
+        { x: displayOx + b.width / 2 - 0.5, y: displayOy + b.height / 2 - 0.5 },
         store.map,
       );
       const label = new Text(b.name, {
@@ -1355,7 +1362,11 @@ export class PixiStage {
     g.lineStyle({ width: 3, color: 0xffff00, alpha: 1 });
     if (type === 'building') {
       const b = store.buildings.find((x) => x.uid === id);
-      if (b) this.strokeTileRect(g, b.x, b.y, b.width, b.height);
+      if (b) {
+        const sox = b.width >= 3 ? b.x - 1 : (b.width === 2 ? b.x - 1 : b.x);
+        const soy = b.height >= 3 ? b.y - 1 : (b.height === 2 ? b.y - 1 : b.y);
+        this.strokeTileRect(g, sox, soy, b.width, b.height);
+      }
     } else if (type === 'region') {
       const r = store.regions.find((x) => x.regionId === id);
       if (!r) return;
